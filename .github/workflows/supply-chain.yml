@@ -15,8 +15,9 @@
 # calling repository (osv-scanner.toml beside each lockfile, .cargo/audit.toml,
 # deny.toml). pip-audit also honours the osv-scanner.toml beside uv.lock.
 #
-# The calling job must grant `contents: read`. Pass the Socket key with
-# `secrets: inherit` or by name.
+# The calling job must grant `contents: read`. Pass the Socket key by name
+# (`secrets: SOCKET_SECURITY_API_KEY: ...`), not with `secrets: inherit`,
+# which would hand this workflow every secret the caller can see.
 #
 # Deliberately one file past the usual 300-line limit: callers reference it by
 # path, and splitting it would change every caller's interface.
@@ -74,9 +75,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # Job-level so the Socket step's `if:` can test for the secret.
+    # Only whether the key exists is job-wide, so the Socket step's `if:` can
+    # test it. The key itself is given to that step alone: every other step
+    # here installs or runs third-party code and must not be able to read it.
     env:
-      SOCKET_SECURITY_API_KEY: ${{ secrets.SOCKET_SECURITY_API_KEY }}
+      HAS_SOCKET_KEY: ${{ secrets.SOCKET_SECURITY_API_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,9 +162,10 @@ jobs:
 
       # --- Socket ------------------------------------------------------------
       - name: Socket Security scan
-        if: ${{ env.SOCKET_SECURITY_API_KEY != '' }}
+        if: ${{ env.HAS_SOCKET_KEY == 'true' }}
         continue-on-error: ${{ inputs.socket-advisory }}
         env:
+          SOCKET_SECURITY_API_KEY: ${{ secrets.SOCKET_SECURITY_API_KEY }}
           SOCKET_DIR: ${{ inputs.socket-dir }}
         # Exact pin: `@latest` would run unreviewed code in a step that holds
         # the key. Renovate bumps it (custom manager in renovate.json).
