@@ -141,7 +141,20 @@ jobs:
       - name: Verify npm package signatures
         if: ${{ steps.detect.outputs.npm_lock != '' }}
         working-directory: ${{ inputs.npm-dir }}
-        run: npm audit signatures
+        # The registry's attestation endpoint fails now and then (FETCH_ERROR).
+        # Retrying cannot hide a bad signature: the step passes only when one
+        # complete audit passes.
+        run: |
+          for attempt in 1 2 3; do
+            if npm audit signatures; then
+              exit 0
+            fi
+            echo "::warning::npm audit signatures failed (attempt ${attempt} of 3)"
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 20))
+            fi
+          done
+          exit 1
 
       # --- Python ------------------------------------------------------------
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
