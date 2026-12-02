@@ -6,7 +6,8 @@
 #   build     pull requests. Builds the image and pushes nothing. Its token can
 #             only read the repository, so a pull request's Dockerfile never
 #             builds beside a token that can publish or sign.
-#   publish   every other event. Builds, pushes, signs and attests.
+#   publish   every other event. Builds without the Actions build cache,
+#             pushes, signs and attests.
 #
 # `publish` is the only place images are signed. It runs no caller-supplied
 # script, so a calling repository cannot change how its image is signed; the
@@ -110,8 +111,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No build cache on purpose. Any job that runs on the default
+          # branch can write to the Actions cache, so a cached layer is not
+          # something a signed image should be built from. The pull-request
+          # job above still uses the cache: nothing it builds is published.
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
