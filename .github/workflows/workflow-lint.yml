@@ -1,0 +1,47 @@
+# Reusable: lint the calling repository's GitHub Actions workflows.
+#
+#   actionlint   syntax, expression and shell-script errors
+#   zizmor       security review: injection, excess permissions, unpinned
+#                actions, credential persistence, secrets wider than needed
+#
+# A repository can tune zizmor with its own .github/zizmor.yml; findings are
+# otherwise fixed in the workflow, not ignored.
+#
+# The calling job must grant `contents: read`. Nothing else is needed, and no
+# secret is read.
+#
+# lint.yml in this repository runs the same two steps on its own workflows.
+# It is not a caller of this file because its check name (`Workflows`) is a
+# required check here; keep the two pins in step (Renovate raises both).
+name: Workflow lint
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  lint:
+    name: Workflows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          args: -color
+
+      # No `version:` input on purpose: the action then runs the hash-locked
+      # zizmor bundled with the pinned commit (see lint.yml).
+      - name: zizmor
+        # Runs even when actionlint failed, so one push shows both reports.
+        if: ${{ !cancelled() }}
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true

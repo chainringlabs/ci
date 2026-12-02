@@ -11,8 +11,9 @@ workflow that lives in a private one.
 | Workflow | What it does | Permissions the calling job must grant |
 |---|---|---|
 | `ghcr-retention.yml` | Prunes the calling repository's GHCR package: keeps `latest` and the 5 most recent tagged versions, deletes untagged manifests. | `packages: write` |
-| `docker-publish.yml` | Builds the calling repository's image (`linux/amd64`). On pull requests it only builds. Otherwise it pushes to `ghcr.io/<owner>/<repo>` (`latest` on the default branch, semver on `v*` tags, `sha-<short sha>`), signs with cosign keyless, and attaches an SPDX SBOM and build provenance. | `contents: read`, `packages: write`, `id-token: write`, `attestations: write`, `artifact-metadata: write` |
-| `supply-chain.yml` | Scans the calling repository's locked dependencies, choosing steps by the lockfiles it finds (`package-lock.json`, `Cargo.lock`, `uv.lock`). Socket on every event. On pull requests, OSV fails only on vulnerabilities the pull request introduces. On every other event (push, schedule, manual), OSV fails on any known vulnerability and `cargo audit` / `pip-audit` also run. npm installs run without scripts and package signatures are verified. Ignore lists stay in the calling repository (see [Ignoring an advisory](#ignoring-an-advisory)). | `contents: read`; pass `SOCKET_SECURITY_API_KEY` (optional) |
+| `docker-publish.yml` | Builds the calling repository's image (`linux/amd64`). On pull requests it only builds, in a job (`Build`) whose token can only read the repository. Otherwise a second job (`Publish`) pushes to `ghcr.io/<owner>/<repo>` (`latest` on the default branch, semver on `v*` tags, `sha-<short sha>`), signs with cosign keyless, and attaches an SPDX SBOM and build provenance. | `contents: read`, `packages: write`, `id-token: write`, `attestations: write`, `artifact-metadata: write` |
+| `supply-chain.yml` | Scans the calling repository's locked dependencies, choosing steps by the lockfiles it finds (`package-lock.json`, `Cargo.lock`, `uv.lock`). Socket on every event. On pull requests, OSV fails only on vulnerabilities the pull request introduces. On every other event (push, schedule, manual), OSV fails on any known vulnerability and `cargo audit` / `pip-audit` also run. npm installs run without scripts and package signatures are verified. Ignore lists stay in the calling repository (see [Ignoring an advisory](#ignoring-an-advisory)). | `contents: read`; pass `SOCKET_SECURITY_API_KEY` by name (optional). Only the Socket step can read it. |
+| `workflow-lint.yml` | Lints the calling repository's workflows: actionlint for syntax, expression and shell errors, zizmor for security (injection, excess permissions, unpinned actions, credential persistence). | `contents: read` |
 
 ## Calling a workflow
 
@@ -38,6 +39,29 @@ jobs:
 
 The check a caller reports is named `<caller job> / <reusable job>`, for
 example `prune / Prune old GHCR versions`.
+
+## Least privilege in callers
+
+- Set `permissions: {}` at the top of the caller file and grant each job only
+  what the table above lists. The grant on a calling job is a ceiling: the
+  jobs in the reusable workflow each take less where they can.
+- Pass secrets by name. `secrets: inherit` gives the called workflow every
+  secret the caller can see:
+
+  ```yaml
+  supply-chain:
+    permissions:
+      contents: read
+    uses: chainringlabs/ci/.github/workflows/supply-chain.yml@<commit-sha> # vX.Y.Z
+    secrets:
+      SOCKET_SECURITY_API_KEY: ${{ secrets.SOCKET_SECURITY_API_KEY }}
+  ```
+
+- In a caller's own jobs, check out with `persist-credentials: false` unless
+  a later step pushes with git.
+- `docker-publish.yml` reports `<caller job> / Build` on pull requests and
+  `<caller job> / Publish` on every other event; the other of the two shows as
+  skipped. Require the `Build` check in branch protection.
 
 ## Ignoring an advisory
 

@@ -1,12 +1,20 @@
 # Reusable: build the calling repository's image and, outside pull requests,
 # push it to GHCR, sign it and attach an SBOM and build provenance.
 #
-# This job is the only place images are signed. It runs no caller-supplied
+# Two jobs, one of which runs:
+#
+#   build     pull requests. Builds the image and pushes nothing. Its token can
+#             only read the repository, so a pull request's Dockerfile never
+#             builds beside a token that can publish or sign.
+#   publish   every other event. Builds, pushes, signs and attests.
+#
+# `publish` is the only place images are signed. It runs no caller-supplied
 # script, so a calling repository cannot change how its image is signed; the
 # signature names this workflow as the signer and the caller as the source.
 #
 # The calling job must grant: contents: read, packages: write,
-# id-token: write, attestations: write, artifact-metadata: write.
+# id-token: write, attestations: write, artifact-metadata: write. That is the
+# ceiling; each job below takes only what it needs from it.
 name: Docker publish
 
 on:
@@ -18,8 +26,8 @@ on:
         default: .
     outputs:
       digest:
-        description: Digest of the built image.
-        value: ${{ jobs.build.outputs.digest }}
+        description: Digest of the published image. Empty on pull requests.
+        value: ${{ jobs.publish.outputs.digest }}
 
 permissions: {}
 
@@ -27,8 +35,34 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # Pull requests: the build is the check. Nothing is pushed.
   build:
     name: Build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ inputs.context }}
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    name: Publish
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,7 +79,6 @@ jobs:
           persist-credentials: false
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -68,31 +101,27 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Pull requests build without pushing, which is the build check.
       - name: Build and push Docker image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ inputs.context }}
           platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Install cosign
-        if: github.event_name != 'pull_request'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign image with cosign (keyless)
-        if: github.event_name != 'pull_request'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Generate SBOM (SPDX)
-        if: github.event_name != 'pull_request'
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
@@ -104,7 +133,7 @@ jobs:
       # Attestations are skipped for private repositories, where GitHub does
       # not offer them on this plan.
       - name: Attest SBOM
-        if: github.event_name != 'pull_request' && !github.event.repository.private
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -117,7 +146,7 @@ jobs:
           create-storage-record: false
 
       - name: Attest build provenance
-        if: github.event_name != 'pull_request' && !github.event.repository.private
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
