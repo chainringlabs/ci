@@ -117,9 +117,11 @@ cosign verify ghcr.io/chainringlabs/<repo>:latest \
   --certificate-github-workflow-repository chainringlabs/<repo>
 ```
 
-The cosign command follows from the certificate fields above but has not been
-run yet. The signer string includes the pinned commit, so match it with a
-pattern; it changes with every release of this repository. Images published
+Checked on vanillamd (2026-12-04, cosign 3.1.6, no registry credentials):
+the command above passes, and the same command naming a different
+`--certificate-github-workflow-repository` fails. The signer string includes
+the pinned commit, so match it with a pattern; it changes with every release
+of this repository. Images published
 before a repository switched to the shared workflow are signed by that
 repository's own workflow.
 
