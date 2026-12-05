@@ -185,7 +185,7 @@ jobs:
         run: |
           repo_slug="${GITHUB_REPOSITORY##*/}"
           branch_name="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          npx -y @socketsecurity/cli@1.17.1 scan create \
+          npx -y @socketsecurity/cli@1.18.0 scan create \
             --org grecolabs \
             --repo "${repo_slug}" \
             --branch "${branch_name}" \
@@ -307,7 +307,7 @@ jobs:
       # Advisories are left out on pull requests, where OSV diff mode covers them.
       - name: cargo-deny
         if: ${{ steps.detect.outputs.cargo_lock != '' && inputs.cargo-deny }}
-        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: ${{ inputs.cargo-dir }}/Cargo.toml
           command: check ${{ github.event_name != 'pull_request' && 'advisories ' || '' }}licenses bans sources
