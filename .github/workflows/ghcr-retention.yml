@@ -1,4 +1,5 @@
-# Reusable: prune old versions of the calling repository's GHCR package.
+# Reusable: prune old versions of the calling repository's GHCR package, or
+# of several packages when one repository publishes more than one.
 #
 # The calling job must grant `packages: write`. Nothing else is needed.
 name: GHCR retention
@@ -6,6 +7,13 @@ name: GHCR retention
 on:
   workflow_call:
     inputs:
+      packages:
+        description: >-
+          Packages to prune (comma-separated). Empty means the one package
+          named after the calling repository. Each package must grant the
+          calling repository the Admin role, or be linked to it.
+        type: string
+        default: ""
       keep-n-tagged:
         description: How many of the most recent tagged versions to keep for rollback.
         type: number
@@ -39,6 +47,8 @@ jobs:
       - name: Prune GHCR
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
+          # Empty falls back to the action's default: the repository name.
+          packages: ${{ inputs.packages }}
           keep-n-tagged: ${{ inputs.keep-n-tagged }}
           exclude-tags: ${{ inputs.exclude-tags }}
           delete-untagged: true
