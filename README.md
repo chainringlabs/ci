@@ -172,3 +172,4 @@ repository's own workflow.
 Merge to `main`, then tag the merge commit `vX.Y.Z`. Callers pin the tag's
 commit SHA. A change that alters inputs, permissions or check names is a new
 major version.
+
