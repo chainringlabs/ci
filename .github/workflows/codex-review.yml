@@ -38,11 +38,8 @@ on:
         default: ""
     secrets:
       OPENROUTER_API_KEY:
-        # Not `required`: a pull request from a fork gets no secrets, and its
-        # run must reach the Review job's condition to be skipped there. A
-        # reviewed pull request with no key fails in the Codex step.
         description: OpenRouter API key. Only the Codex step can read it.
-        required: false
+        required: true
 
 permissions: {}
 
