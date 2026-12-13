@@ -16,8 +16,11 @@
 # any OpenRouter model that speaks the Responses API.
 #
 # The pull request is untrusted text. The job that reads it (Review) can only
-# read the repository and runs Codex with no network; the job that writes the
-# comment (Comment) runs no code from the pull request.
+# read the repository, runs Codex in a sandbox with no network, and does not
+# load the checkout's AGENTS.md as instructions; the job that writes the
+# comment (Comment) runs no code from the pull request. The model's own web
+# search stays on: it runs at the provider, outside the sandbox, against a
+# cached index.
 name: Codex review
 
 on:
@@ -35,8 +38,11 @@ on:
         default: ""
     secrets:
       OPENROUTER_API_KEY:
+        # Not `required`: a pull request from a fork gets no secrets, and its
+        # run must reach the Review job's condition to be skipped there. A
+        # reviewed pull request with no key fails in the Codex step.
         description: OpenRouter API key. Only the Codex step can read it.
-        required: true
+        required: false
 
 permissions: {}
 
@@ -78,6 +84,9 @@ jobs:
           model: ${{ inputs.model }}
           # Read and write inside the checkout only; no network.
           permission-profile: ":workspace"
+          # Zero bytes of project instructions: an AGENTS.md in the checkout
+          # is the pull request's text and is read as material, like the rest.
+          codex-args: '["--config", "project_doc_max_bytes=0"]'
           # Numbers and commit ids only: the title and body are the author's
           # free text and stay out of the prompt.
           prompt: |
