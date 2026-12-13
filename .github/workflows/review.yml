@@ -1,0 +1,26 @@
+# Reviews this repository's own pull requests with the shared Codex review,
+# called by path so a change to it is exercised before it is released.
+name: Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+jobs:
+  codex:
+    permissions:
+      contents: read
+      pull-requests: write
+    # The `./` form on purpose: the pinned actionlint rejects the newer `$/`
+    # self-repository form for a reusable workflow.
+    uses: ./.github/workflows/codex-review.yml # zizmor: ignore[self-repository]
+    secrets:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    with:
+      instructions: >-
+        This repository holds reusable GitHub Actions workflows that other
+        repositories call by commit. Weigh changes to inputs, permissions and
+        check names as breaking changes for callers. actionlint and zizmor
+        already run on every pull request.
