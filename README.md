@@ -101,9 +101,10 @@ edits the caller file runs its own edited version, so the review is only as
 trustworthy as the people who can push branches to the repository. An
 `AGENTS.md` in the checkout is not loaded as instructions; the reviewer reads
 it as material, like the rest of the repository. The sandbox has no network,
-but the model's own web search stays on: it runs at the provider against a
-cached index, and is how the reviewer looks up documentation and the source
-of pinned actions.
+but the model's own web search stays on. It runs at the provider, outside the
+sandbox, and what it may reach is the provider's to decide: search queries,
+which can quote the code under review, leave with it. It is how the reviewer
+looks up documentation and the source of pinned actions.
 
 This repository reviews its own pull requests through `review.yml`, which
 calls the workflow by path: a change to it runs on its own pull request

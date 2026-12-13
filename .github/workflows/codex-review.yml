@@ -19,8 +19,8 @@
 # read the repository, runs Codex in a sandbox with no network, and does not
 # load the checkout's AGENTS.md as instructions; the job that writes the
 # comment (Comment) runs no code from the pull request. The model's own web
-# search stays on: it runs at the provider, outside the sandbox, against a
-# cached index.
+# search stays on: it runs at the provider, outside the sandbox, and what it
+# may reach is the provider's to decide.
 name: Codex review
 
 on:
