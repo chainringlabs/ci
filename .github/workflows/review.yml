@@ -8,6 +8,12 @@ on:
 
 permissions: {}
 
+# A new commit cancels the whole review of the one before it, the comment job
+# included.
+concurrency:
+  group: codex-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   codex:
     permissions:

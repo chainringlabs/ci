@@ -78,6 +78,11 @@ on:
 
 permissions: {}
 
+# A new commit cancels the whole review of the one before it.
+concurrency:
+  group: codex-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     permissions:
@@ -88,7 +93,10 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
-The checks are `review / Review` and `review / Comment`. A pull request that
+The checks are `review / Review` and `review / Comment`. The workflow's own
+concurrency group covers only its `Review` job, so the caller sets the one
+above to cancel the comment job too. A review of a commit that is no longer
+the pull request's head, as when an older run is re-run, is not posted. A pull request that
 edits the caller file runs its own edited version, so the review is only as
 trustworthy as the people who can push branches to the repository. Codex also
 reads an `AGENTS.md` in the checkout as instructions.

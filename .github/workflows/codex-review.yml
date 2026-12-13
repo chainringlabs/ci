@@ -6,6 +6,11 @@
 # ready_for_review, synchronize). Draft pull requests, bot-authored ones and
 # ones from forks are skipped here, so the caller needs no condition.
 #
+# The caller should set workflow-level `concurrency` with
+# `cancel-in-progress: true`, keyed on the pull request number, so a new
+# commit cancels the whole review of the one before it. The group below
+# covers only the Review job.
+#
 # The calling job must grant `contents: read` and `pull-requests: write`, and
 # pass `OPENROUTER_API_KEY` by name. Requests go to OpenRouter, so `model` is
 # any OpenRouter model that speaks the Responses API.
@@ -110,7 +115,8 @@ jobs:
             ${{ inputs.instructions }}
 
   # Skipped when Review was skipped, failed or returned nothing: a failed run
-  # posts no comment and leaves an earlier one as it was.
+  # posts no comment and leaves an earlier one as it was. A review of a commit
+  # that is no longer the pull request's head is not posted either.
   comment:
     name: Comment
     needs: review
@@ -146,6 +152,19 @@ jobs:
 
             const { owner, repo } = context.repo;
             const issue_number = context.payload.pull_request.number;
+
+            // A re-run of an older run reviews the commit that run was raised
+            // for. Its review must not replace one of a newer commit.
+            const { data: pr } = await github.rest.pulls.get({
+              owner, repo, pull_number: issue_number,
+            });
+            if (pr.head.sha !== process.env.HEAD_SHA) {
+              core.notice(
+                `Not posted: ${process.env.HEAD_SHA.slice(0, 7)} is no longer the head of the ` +
+                `pull request (${pr.head.sha.slice(0, 7)} is).`,
+              );
+              return;
+            }
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100,
             });
