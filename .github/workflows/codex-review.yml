@@ -188,6 +188,10 @@ jobs:
               }))
                 .filter((c) => c.user.type === 'Bot' && c.body.startsWith(marker))
                 .sort((a, b) => a.id - b.id);
+            // The commit a review names, read only from the line this job
+            // writes: the review text below it could quote a marker.
+            const reviewedSha = (c) =>
+              /^<!-- codex-review-sha: ([0-9a-f]{40}) -->$/.exec(c.body.split('\n')[1] ?? '')?.[1];
 
             // A re-run of this job (say, after a failed cleanup) or of this
             // commit's review finds the newest review already of this commit:
@@ -196,7 +200,7 @@ jobs:
             // it notifies and lands below the commits it reviews.
             const latest = (await listReviews()).at(-1);
             let posted;
-            if (latest && latest.body.includes(shaMarker)) {
+            if (latest && reviewedSha(latest) === process.env.HEAD_SHA) {
               ({ data: posted } = await github.rest.issues.updateComment({
                 owner, repo, comment_id: latest.id, body,
               }));
@@ -206,13 +210,23 @@ jobs:
               }));
             }
 
-            // Listed again after posting, and everything but the newest review
-            // is collapsed. Each post is followed by this, so the last run to
-            // get here sees every post: runs that finish together leave one
-            // review open, the newest, whichever order they ran in.
+            // Listed again after posting, with the head read again too, and
+            // everything but one review is collapsed: the newest review of the
+            // head as it is now. The head can move while this job runs, so a
+            // run of an older commit that posts after the head's review keeps
+            // the head's review open and collapses its own. Until the head's
+            // review is posted, the newest review stays open; the head's run
+            // collapses it when it posts. Each post is followed by this, so
+            // the last run to get here sees every post and settles the rest.
             const reviews = await listReviews();
-            const newest = Math.max(posted.id, ...reviews.map((c) => c.id));
-            const stale = reviews.filter((c) => c.id < newest);
+            // A listing can lag a post it follows.
+            if (!reviews.some((c) => c.id === posted.id)) reviews.push(posted);
+            const { data: { head: { sha: headNow } } } = await github.rest.pulls.get({
+              owner, repo, pull_number: issue_number,
+            });
+            const ofHead = reviews.filter((c) => reviewedSha(c) === headNow);
+            const keep = Math.max(...(ofHead.length ? ofHead : reviews).map((c) => c.id));
+            const stale = reviews.filter((c) => c.id !== keep);
 
             // The REST listing does not say which are already collapsed.
             const open = [];
