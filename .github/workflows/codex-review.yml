@@ -1,6 +1,7 @@
-# Reusable: an advisory AI review of the calling repository's pull request,
-# posted as one comment that later runs edit. It gates nothing: do not make
-# its checks required.
+# Reusable: an advisory AI review of the calling repository's pull request.
+# Each run posts its review as a new comment, so it lands at the bottom of the
+# pull request and notifies, and collapses the earlier reviews as outdated. It
+# gates nothing: do not make its checks required.
 #
 # Call it from a `pull_request` workflow (types opened, reopened,
 # ready_for_review, synchronize). Draft pull requests, bot-authored ones and
@@ -122,7 +123,9 @@ jobs:
 
   # Skipped when Review was skipped, failed or returned nothing: a failed run
   # posts no comment and leaves an earlier one as it was. A review of a commit
-  # that is no longer the pull request's head is not posted either.
+  # that is no longer the pull request's head is not posted either. An earlier
+  # review is collapsed, not edited or deleted: an edit does not notify and
+  # stays above the commits that answered it.
   comment:
     name: Comment
     needs: review
@@ -131,6 +134,11 @@ jobs:
     timeout-minutes: 20
     permissions:
       pull-requests: write
+    # One poster at a time, so two runs that finish together cannot both post
+    # and leave neither collapsed. Not cancelled: a running post completes.
+    concurrency:
+      group: codex-review-comment-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -171,14 +179,37 @@ jobs:
               );
               return;
             }
+            // Listed before posting, so the new review is never among them.
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100,
             });
-            const earlier = comments.find(
+            const earlier = comments.filter(
               (c) => c.user.type === 'Bot' && c.body.startsWith(marker),
             );
-            if (earlier) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: earlier.id, body });
-            } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+            // The REST listing does not say which are already collapsed.
+            const open = [];
+            for (let i = 0; i < earlier.length; i += 100) {
+              const { nodes } = await github.graphql(
+                `query($ids: [ID!]!) {
+                  nodes(ids: $ids) { ... on IssueComment { id isMinimized } }
+                }`,
+                { ids: earlier.slice(i, i + 100).map((c) => c.node_id) },
+              );
+              open.push(...nodes.filter((n) => n && !n.isMinimized).map((n) => n.id));
+            }
+            for (const subjectId of open) {
+              await github.graphql(
+                `mutation($subjectId: ID!) {
+                  minimizeComment(input: { subjectId: $subjectId, classifier: OUTDATED }) {
+                    minimizedComment { isMinimized }
+                  }
+                }`,
+                { subjectId },
+              );
+            }
+            if (open.length) {
+              core.info(`Collapsed ${open.length} earlier review(s) as outdated.`);
             }

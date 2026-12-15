@@ -14,7 +14,7 @@ workflow that lives in a private one.
 | `docker-publish.yml` | Builds the calling repository's image (`linux/amd64`). On pull requests it only builds, in a job (`Build`) whose token can only read the repository. Otherwise a second job (`Publish`) builds without the Actions build cache, so a published image never includes a layer an earlier run could have written, and pushes to `ghcr.io/<owner>/<repo>` (`latest` on the default branch, semver on `v*` tags, `sha-<short sha>`), signs with cosign keyless, and attaches an SPDX SBOM and build provenance. Optional inputs: `context`, and `build-args` (one `NAME=value` per line; never a secret, since build arguments are recorded in the image and its provenance). | `contents: read`, `packages: write`, `id-token: write`, `attestations: write`, `artifact-metadata: write` |
 | `supply-chain.yml` | Scans the calling repository's locked dependencies, choosing steps by the lockfiles it finds (`package-lock.json`, `Cargo.lock`, `uv.lock`). Socket on every event. On pull requests, OSV fails only on vulnerabilities the pull request introduces. On every other event (push, schedule, manual), OSV fails on any known vulnerability and `cargo audit` / `pip-audit` also run. npm installs run without scripts and package signatures are verified. Ignore lists stay in the calling repository (see [Ignoring an advisory](#ignoring-an-advisory)). | `contents: read`; pass `SOCKET_SECURITY_API_KEY` by name (optional). Only the Socket step can read it. |
 | `workflow-lint.yml` | Lints the calling repository's workflows: actionlint for syntax, expression and shell errors, zizmor for security (injection, excess permissions, unpinned actions, credential persistence). | `contents: read` |
-| `codex-review.yml` | Posts an advisory AI review of a pull request as one comment, which later runs edit. A read-only job runs OpenAI's Codex action against the pull request's merge commit in a sandbox with no network, sending its requests to OpenRouter; a second job, the only one that can write to the pull request, posts the result. Draft pull requests, bot-authored ones and ones from forks are skipped. Optional inputs: `model` (an OpenRouter slug; default `~openai/gpt-sol-latest`) and `instructions` (extra guidance appended to the prompt). It gates nothing: do not make its checks required. | `contents: read`, `pull-requests: write`; pass `OPENROUTER_API_KEY` by name. Only the Codex step can read it. |
+| `codex-review.yml` | Posts an advisory AI review of a pull request. Each run posts a new comment and collapses the earlier reviews as outdated. A read-only job runs OpenAI's Codex action against the pull request's merge commit in a sandbox with no network, sending its requests to OpenRouter; a second job, the only one that can write to the pull request, posts the result. Draft pull requests, bot-authored ones and ones from forks are skipped. Optional inputs: `model` (an OpenRouter slug; default `~openai/gpt-sol-latest`) and `instructions` (extra guidance appended to the prompt). It gates nothing: do not make its checks required. | `contents: read`, `pull-requests: write`; pass `OPENROUTER_API_KEY` by name. Only the Codex step can read it. |
 
 ## Calling a workflow
 
@@ -96,7 +96,10 @@ jobs:
 The checks are `review / Review` and `review / Comment`. The workflow's own
 concurrency group covers only its `Review` job, so the caller sets the one
 above to cancel the comment job too. A review of a commit that is no longer
-the pull request's head, as when an older run is re-run, is not posted. A pull request that
+the pull request's head, as when an older run is re-run, is not posted. Each
+posted review is a new comment, so it notifies and sits below the commits it
+reviews; the earlier ones are collapsed as outdated, not edited or deleted, and
+stay one click away. A pull request that
 edits the caller file runs its own edited version, so the review is only as
 trustworthy as the people who can push branches to the repository. An
 `AGENTS.md` in the checkout is not loaded as instructions; the reviewer reads
