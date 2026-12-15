@@ -1,6 +1,7 @@
-# Reusable: an advisory AI review of the calling repository's pull request,
-# posted as one comment that later runs edit. It gates nothing: do not make
-# its checks required.
+# Reusable: an advisory AI review of the calling repository's pull request.
+# Each run posts its review as a new comment, so it lands at the bottom of the
+# pull request and notifies, and collapses the earlier reviews as outdated. It
+# gates nothing: do not make its checks required.
 #
 # Call it from a `pull_request` workflow (types opened, reopened,
 # ready_for_review, synchronize). Draft pull requests, bot-authored ones and
@@ -122,7 +123,10 @@ jobs:
 
   # Skipped when Review was skipped, failed or returned nothing: a failed run
   # posts no comment and leaves an earlier one as it was. A review of a commit
-  # that is no longer the pull request's head is not posted either.
+  # that is no longer the pull request's head is not posted either. A review
+  # of a new commit is a new comment and the earlier ones are collapsed, not
+  # edited or deleted: an edit does not notify and stays above the commits
+  # that answered it. A re-run for the same commit replaces its own review.
   comment:
     name: Comment
     needs: review
@@ -131,6 +135,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       pull-requests: write
+    # No concurrency group: GitHub keeps one pending job per group and a later
+    # one evicts it, so a re-run of an older commit could drop the head's
+    # review. Runs that finish together are settled by the cleanup below.
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -147,8 +154,11 @@ jobs:
               review = review.slice(0, limit) +
                 '\n\n_The review was longer than a comment allows and is cut short here._';
             }
+            // Names the commit, so a re-run of this job finds its own review.
+            const shaMarker = `<!-- codex-review-sha: ${process.env.HEAD_SHA} -->`;
             const body = [
               marker,
+              shaMarker,
               `### Codex review of ${process.env.HEAD_SHA.slice(0, 7)}`,
               '',
               review,
@@ -171,14 +181,89 @@ jobs:
               );
               return;
             }
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner, repo, issue_number, per_page: 100,
-            });
-            const earlier = comments.find(
-              (c) => c.user.type === 'Bot' && c.body.startsWith(marker),
-            );
-            if (earlier) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: earlier.id, body });
+            // This bot's reviews on the pull request, oldest first.
+            const listReviews = async () =>
+              (await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number, per_page: 100,
+              }))
+                .filter((c) => c.user.type === 'Bot' && c.body.startsWith(marker))
+                .sort((a, b) => a.id - b.id);
+            // The commit a review names, read only from the line this job
+            // writes: the review text below it could quote a marker.
+            const reviewedSha = (c) =>
+              /^<!-- codex-review-sha: ([0-9a-f]{40}) -->$/.exec(c.body.split('\n')[1] ?? '')?.[1];
+
+            // A re-run of this job (say, after a failed cleanup) or of this
+            // commit's review finds the newest review already of this commit:
+            // it replaces that one, which still sits below the commit, rather
+            // than posting a second. Otherwise the review is a new comment, so
+            // it notifies and lands below the commits it reviews.
+            const latest = (await listReviews()).at(-1);
+            let posted;
+            if (latest && reviewedSha(latest) === process.env.HEAD_SHA) {
+              ({ data: posted } = await github.rest.issues.updateComment({
+                owner, repo, comment_id: latest.id, body,
+              }));
             } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              ({ data: posted } = await github.rest.issues.createComment({
+                owner, repo, issue_number, body,
+              }));
+            }
+
+            // Listed again after posting, with the head read again too, and
+            // everything but one review is collapsed: the newest review of the
+            // head as it is now. The head can move while this job runs, so a
+            // run of an older commit that posts after the head's review keeps
+            // the head's review open and collapses its own. Until the head's
+            // review is posted, the newest review stays open; the head's run
+            // collapses it when it posts. Each post is followed by this, so
+            // the last run to get here sees every post and settles the rest.
+            const reviews = await listReviews();
+            // A listing can lag a post it follows.
+            if (!reviews.some((c) => c.id === posted.id)) reviews.push(posted);
+            const { data: { head: { sha: headNow } } } = await github.rest.pulls.get({
+              owner, repo, pull_number: issue_number,
+            });
+            const ofHead = reviews.filter((c) => reviewedSha(c) === headNow);
+            const keep = Math.max(...(ofHead.length ? ofHead : reviews).map((c) => c.id));
+            const stale = reviews.filter((c) => c.id !== keep);
+
+            // The REST listing does not say which are already collapsed.
+            const open = [];
+            for (let i = 0; i < stale.length; i += 100) {
+              const { nodes } = await github.graphql(
+                `query($ids: [ID!]!) {
+                  nodes(ids: $ids) { ... on IssueComment { id isMinimized } }
+                }`,
+                { ids: stale.slice(i, i + 100).map((c) => c.node_id) },
+              );
+              open.push(...nodes.filter((n) => n && !n.isMinimized).map((n) => n.id));
+            }
+
+            // Every collapse is tried before the job fails, and a re-run
+            // finds the review above and picks up the cleanup where it stopped.
+            let failed = 0;
+            for (const subjectId of open) {
+              try {
+                await github.graphql(
+                  `mutation($subjectId: ID!) {
+                    minimizeComment(input: { subjectId: $subjectId, classifier: OUTDATED }) {
+                      minimizedComment { isMinimized }
+                    }
+                  }`,
+                  { subjectId },
+                );
+              } catch (error) {
+                failed += 1;
+                core.warning(`Could not collapse earlier review ${subjectId}: ${error.message}`);
+              }
+            }
+            if (open.length - failed) {
+              core.info(`Collapsed ${open.length - failed} earlier review(s) as outdated.`);
+            }
+            if (failed) {
+              core.setFailed(
+                `${failed} earlier review(s) were left open. Re-run this job to finish; ` +
+                'it will not post the review again.',
+              );
             }
