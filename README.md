@@ -120,7 +120,8 @@ A repository pins its runtimes in files at its root, each to an exact `x.y.z`:
 
 | Runtime | File |
 |---|---|
-| Node, Go | `mise.toml`, under `[tools]` |
+| Node | `mise.toml`, under `[tools]` |
+| Go | `go.mod`, on the `toolchain` line (`setup-go` reads it), or `mise.toml` |
 | Rust | `rust-toolchain.toml` |
 | Python | `.python-version` |
 
