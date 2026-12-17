@@ -39,13 +39,17 @@ on:
         type: string
         default: .
       node-version:
-        description: Node version for the npm install and signature check.
+        description: >-
+          Node version for the npm install and signature check. Default: the
+          one mise.toml pins, or 26.
         type: string
-        default: "26"
+        default: ""
       python-version:
-        description: Python version for the uv export that feeds pip-audit.
+        description: >-
+          Python version for the uv export that feeds pip-audit. Default: the
+          one .python-version names (in python-dir, then the root), or 3.14.
         type: string
-        default: "3.14"
+        default: ""
       cargo-deny:
         description: >-
           Use cargo-deny in place of cargo audit (needs deny.toml). Licences,
@@ -126,11 +130,52 @@ jobs:
             echo "OSV_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # An input wins over the repository's own pin, which wins over the
+      # default. Pins reach workflow outputs, so only a plain version passes.
+      - name: Choose Node and Python versions
+        id: runtimes
+        env:
+          NODE_INPUT: ${{ inputs.node-version }}
+          PYTHON_INPUT: ${{ inputs.python-version }}
+          PYTHON_DIR: ${{ inputs.python-dir }}
+        run: |
+          python3 -I - <<'PY'
+          import os, re, sys, tomllib
+
+          def pinned(value, path):
+              if not re.fullmatch(r"\d+(\.\d+){0,2}", value):
+                  sys.exit(f"::error file={path}::not a plain version number")
+              print(f"{path}: {value}")
+              return value
+
+          def node():
+              if os.path.isfile("mise.toml"):
+                  with open("mise.toml", "rb") as f:
+                      value = tomllib.load(f).get("tools", {}).get("node")
+                  if isinstance(value, dict):
+                      value = value.get("version", "")
+                  if value is not None:
+                      return pinned(str(value), "mise.toml")
+              return "26"
+
+          def python():
+              for folder in (os.environ["PYTHON_DIR"], "."):
+                  path = os.path.normpath(os.path.join(folder, ".python-version"))
+                  if os.path.isfile(path):
+                      with open(path, encoding="utf-8") as f:
+                          return pinned(f.read().strip(), path)
+              return "3.14"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"node={os.environ['NODE_INPUT'] or node()}\n")
+              out.write(f"python={os.environ['PYTHON_INPUT'] or python()}\n")
+          PY
+
       # --- npm ---------------------------------------------------------------
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ steps.detect.outputs.npm_lock != '' }}
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ steps.runtimes.outputs.node }}
           cache: npm
           cache-dependency-path: ${{ steps.detect.outputs.npm_lock }}
 
@@ -168,10 +213,11 @@ jobs:
         if: ${{ steps.detect.outputs.uv_lock != '' }}
         working-directory: ${{ inputs.python-dir }}
         env:
-          PYTHON_VERSION: ${{ inputs.python-version }}
+          # uv prefers this to a .python-version file, so the input can override.
+          UV_PYTHON: ${{ steps.runtimes.outputs.python }}
         # Read by Socket and pip-audit; --no-emit-project omits the project.
         run: |
-          uv python install "$PYTHON_VERSION"
+          uv python install "$UV_PYTHON"
           uv export --frozen --no-hashes --no-emit-project --output-file requirements-lock.txt
 
       # --- Socket ------------------------------------------------------------
@@ -317,7 +363,7 @@ jobs:
       # beside uv.lock (the file OSV reads) are passed to it too: one list per
       # repository, honoured by both scanners. As in OSV, an entry whose
       # ignoreUntil has passed no longer counts; a bare date is midnight UTC.
-      # The runner's python3 parses it: inputs.python-version may lack tomllib.
+      # The runner's python3 parses it: the project's Python may lack tomllib.
       - name: Collect osv-scanner.toml ignores for pip-audit
         id: ignores
         if: ${{ steps.detect.outputs.uv_lock != '' && github.event_name != 'pull_request' }}

@@ -1,8 +1,12 @@
-# Reusable: lint the calling repository's GitHub Actions workflows.
+# Reusable: lint the calling repository's GitHub Actions workflows and check its
+# pinned runtime versions.
 #
 #   actionlint   syntax, expression and shell-script errors
 #   zizmor       security review: injection, excess permissions, unpinned
 #                actions, credential persistence, secrets wider than needed
+#   runtimes     every Dockerfile uses the runtime version the repository pins
+#                (mise.toml, rust-toolchain.toml, .python-version); passes when
+#                nothing is pinned
 #
 # A repository can tune zizmor with its own .github/zizmor.yml; findings are
 # otherwise fixed in the workflow, not ignored.
@@ -10,7 +14,7 @@
 # The calling job must grant `contents: read`. Nothing else is needed, and no
 # secret is read.
 #
-# lint.yml in this repository runs the same two steps on its own workflows.
+# lint.yml in this repository runs actionlint and zizmor on its own workflows.
 # It is not a caller of this file because its check name (`Workflows`) is a
 # required check here; keep the two pins in step (Renovate raises both).
 name: Workflow lint
@@ -46,3 +50,113 @@ jobs:
         with:
           advanced-security: false
           annotations: true
+
+      # A Dockerfile cannot read the pin files, so this compares the two: the
+      # major for Node, major.minor for Go, Python and Rust. Image tags are
+      # compared as text. The `aged` base images carry no version in their tag,
+      # so the image is asked, in a container with no network, no capabilities
+      # and nothing mounted; only images under this organization's base/ path
+      # are ever run.
+      - name: Dockerfile runtimes match the pins
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - <<'PY'
+          import os, re, subprocess, sys, tomllib
+
+          BASE = "ghcr.io/chainringlabs/base/"
+          PARTS = {"node": 1, "go": 2, "python": 2, "rust": 2}
+          IMAGES = {"node": "node", "golang": "go", "python": "python", "rust": "rust"}
+          SKIP = {".git", "node_modules", "target", "vendor", ".venv"}
+
+          def toml(path):
+              if not os.path.isfile(path):
+                  return {}
+              with open(path, "rb") as f:
+                  return tomllib.load(f)
+
+          pins, errors = {}, 0
+
+          def error(path, message, line=1):
+              global errors
+              errors += 1
+              print(f"::error file={path},line={line}::{message}")
+
+          def pin(tool, value, path):
+              value = str(value.get("version", "") if isinstance(value, dict) else value)
+              if not re.fullmatch(r"\d+\.\d+\.\d+", value):
+                  error(path, f"{tool} must be pinned to an exact version (x.y.z)")
+              elif tool in pins and pins[tool][0] != value:
+                  error(path, f"{tool} is {value} here and {pins[tool][0]} in {pins[tool][1]}")
+              else:
+                  pins[tool] = (value, path)
+
+          tools = toml("mise.toml").get("tools", {})
+          for tool in PARTS:
+              if tool in tools:
+                  pin(tool, tools[tool], "mise.toml")
+          channel = toml("rust-toolchain.toml").get("toolchain", {}).get("channel")
+          if channel is not None:
+              pin("rust", channel, "rust-toolchain.toml")
+          if os.path.isfile(".python-version"):
+              with open(".python-version", encoding="utf-8") as f:
+                  lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+              pin("python", lines[0] if len(lines) == 1 else "", ".python-version")
+
+          def short(version, tool):
+              return ".".join(version.split(".")[: PARTS[tool]])
+
+          def ask(image, tool):
+              out = subprocess.run(
+                  ["docker", "run", "--rm", "--network", "none", "--read-only",
+                   "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                   "--entrypoint", tool, image, "--version"],
+                  capture_output=True, text=True, timeout=300)
+              found = re.search(r"\d+\.\d+\.\d+", out.stdout)
+              if out.returncode or not found:
+                  print(out.stderr[-500:], file=sys.stderr)
+                  return None
+              return found.group()
+
+          def check(path, line, image):
+              name, _, digest = image.partition("@")
+              name, _, tag = name.partition(":")
+              if name.startswith(BASE):
+                  tool = name.removeprefix(BASE).removesuffix("-dev")
+                  if tool not in ("node", "python") or tool not in pins:
+                      return
+                  if not re.fullmatch(r"[\w./-]+(:[\w.-]+)?(@sha256:[0-9a-f]{64})?", image):
+                      return error(path, f"cannot read the image name {image!r}", line)
+                  has = ask(image, tool)
+                  if has is None:
+                      return error(path, f"could not get the {tool} version of {image}", line)
+              else:
+                  name = name.removeprefix("docker.io/").removeprefix("library/")
+                  tool = IMAGES.get(name)
+                  if tool not in pins:
+                      return
+                  found = re.match(r"\d+(\.\d+)*", tag)
+                  has = found.group() if found else ""
+                  if len(has.split(".")) < PARTS[tool]:
+                      return error(path, f"the tag of {name}:{tag} does not name the {tool} version", line)
+              want, source = pins[tool]
+              if short(has, tool) != short(want, tool):
+                  error(path, f"{tool} is {has} here and {want} in {source}", line)
+              else:
+                  print(f"{path}:{line}: {tool} {has} matches {want} in {source}")
+
+          if pins:
+              for folder, folders, files in os.walk("."):
+                  folders[:] = sorted(d for d in folders if d not in SKIP)
+                  for name in sorted(files):
+                      if not re.fullmatch(r"(Dockerfile|Containerfile)(\..+)?|.+\.Dockerfile", name):
+                          continue
+                      path = os.path.relpath(os.path.join(folder, name))
+                      with open(path, encoding="utf-8") as f:
+                          for n, text in enumerate(f, 1):
+                              found = re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)", text, re.I)
+                              if found:
+                                  check(path, n, found.group(1))
+          elif not errors:
+              print("No pinned runtimes; nothing to compare.")
+          sys.exit(1 if errors else 0)
+          PY
