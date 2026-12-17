@@ -12,8 +12,8 @@ workflow that lives in a private one.
 |---|---|---|
 | `ghcr-retention.yml` | Prunes the calling repository's GHCR package: keeps `latest` and the 5 most recent tagged versions, deletes untagged manifests. Optional inputs: `packages` (comma-separated, for a repository that publishes more than one; default is the package named after the repository), `keep-n-tagged`, `exclude-tags`. | `packages: write` |
 | `docker-publish.yml` | Builds the calling repository's image (`linux/amd64`). On pull requests it only builds, in a job (`Build`) whose token can only read the repository. Otherwise a second job (`Publish`) builds without the Actions build cache, so a published image never includes a layer an earlier run could have written, and pushes to `ghcr.io/<owner>/<repo>` (`latest` on the default branch, semver on `v*` tags, `sha-<short sha>`), signs with cosign keyless, and attaches an SPDX SBOM and build provenance. Optional inputs: `context`, and `build-args` (one `NAME=value` per line; never a secret, since build arguments are recorded in the image and its provenance). | `contents: read`, `packages: write`, `id-token: write`, `attestations: write`, `artifact-metadata: write` |
-| `supply-chain.yml` | Scans the calling repository's locked dependencies, choosing steps by the lockfiles it finds (`package-lock.json`, `Cargo.lock`, `uv.lock`). Socket on every event. On pull requests, OSV fails only on vulnerabilities the pull request introduces. On every other event (push, schedule, manual), OSV fails on any known vulnerability and `cargo audit` / `pip-audit` also run. npm installs run without scripts and package signatures are verified. Ignore lists stay in the calling repository (see [Ignoring an advisory](#ignoring-an-advisory)). | `contents: read`; pass `SOCKET_SECURITY_API_KEY` by name (optional). Only the Socket step can read it. |
-| `workflow-lint.yml` | Lints the calling repository's workflows: actionlint for syntax, expression and shell errors, zizmor for security (injection, excess permissions, unpinned actions, credential persistence). | `contents: read` |
+| `supply-chain.yml` | Scans the calling repository's locked dependencies, choosing steps by the lockfiles it finds (`package-lock.json`, `Cargo.lock`, `uv.lock`). Socket on every event. On pull requests, OSV fails only on vulnerabilities the pull request introduces. On every other event (push, schedule, manual), OSV fails on any known vulnerability and `cargo audit` / `pip-audit` also run. npm installs run without scripts and package signatures are verified. Node and Python versions come from the calling repository (see [Runtime versions](#runtime-versions)). Ignore lists stay in the calling repository (see [Ignoring an advisory](#ignoring-an-advisory)). | `contents: read`; pass `SOCKET_SECURITY_API_KEY` by name (optional). Only the Socket step can read it. |
+| `workflow-lint.yml` | Lints the calling repository's workflows: actionlint for syntax, expression and shell errors, zizmor for security (injection, excess permissions, unpinned actions, credential persistence). Also fails when a Dockerfile's Node, Go, Python or Rust differs from the version the repository pins (see [Runtime versions](#runtime-versions)). | `contents: read` |
 | `codex-review.yml` | Posts an advisory AI review of a pull request. The review of each new commit is a new comment, and the earlier reviews are collapsed as outdated. A read-only job runs OpenAI's Codex action against the pull request's merge commit in a sandbox with no network, sending its requests to OpenRouter; a second job, the only one that can write to the pull request, posts the result. Draft pull requests, bot-authored ones and ones from forks are skipped. Optional inputs: `model` (an OpenRouter slug; default `~openai/gpt-sol-latest`) and `instructions` (extra guidance appended to the prompt). It gates nothing: do not make its checks required. | `contents: read`, `pull-requests: write`; pass `OPENROUTER_API_KEY` by name. Only the Codex step can read it. |
 
 ## Calling a workflow
@@ -114,6 +114,26 @@ This repository reviews its own pull requests through `review.yml`, which
 calls the workflow by path: a change to it runs on its own pull request
 before any release carries it.
 
+## Runtime versions
+
+A repository pins its runtimes in files at its root, each to an exact `x.y.z`:
+
+| Runtime | File |
+|---|---|
+| Node, Go | `mise.toml`, under `[tools]` |
+| Rust | `rust-toolchain.toml` |
+| Python | `.python-version` |
+
+- `supply-chain.yml` installs Node and Python at those versions. Without a pin
+  it uses Node 26 and Python 3.14. The `node-version` and `python-version`
+  inputs override both.
+- `workflow-lint.yml` compares the pins with the `FROM` lines of every
+  Dockerfile: the major for Node, `major.minor` for the others. A tag must name
+  that much of the version, and `FROM` must name the image itself, not a build
+  argument. The `ghcr.io/chainringlabs/base/*` images have no
+  version in their tag, so the check runs the image to ask. A runtime with no
+  pin is not checked.
+
 ## Ignoring an advisory
 
 `supply-chain.yml` reads ignore lists from the calling repository. For a
@@ -131,9 +151,9 @@ Entries whose `ignoreUntil` has passed are dropped for both scanners, and
 the run logs a notice for each. A malformed entry fails the run rather than
 being skipped.
 
-If the project's `requires-python` is above the workflow's default
-`python-version` (`3.14`), pass `python-version` explicitly. The export
-that feeds pip-audit and Socket runs on that version.
+The export that feeds pip-audit and Socket runs on the Python version
+described in [Runtime versions](#runtime-versions); it must satisfy the
+project's `requires-python`.
 
 ## Verifying a published image
 
