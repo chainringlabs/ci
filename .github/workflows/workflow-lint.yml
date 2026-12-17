@@ -5,8 +5,8 @@
 #   zizmor       security review: injection, excess permissions, unpinned
 #                actions, credential persistence, secrets wider than needed
 #   runtimes     every Dockerfile uses the runtime version the repository pins
-#                (mise.toml, rust-toolchain.toml, .python-version); passes when
-#                nothing is pinned
+#                (mise.toml, go.mod, rust-toolchain.toml, .python-version);
+#                passes when nothing is pinned
 #
 # A repository can tune zizmor with its own .github/zizmor.yml; findings are
 # otherwise fixed in the workflow, not ignored.
@@ -97,6 +97,12 @@ jobs:
           channel = toml("rust-toolchain.toml").get("toolchain", {}).get("channel")
           if channel is not None:
               pin("rust", channel, "rust-toolchain.toml")
+          if os.path.isfile("go.mod"):
+              with open("go.mod", encoding="utf-8") as f:
+                  # The `go` line is only a minimum; `toolchain` is the pin.
+                  found = re.search(r"^toolchain[ \t]+(\S+)", f.read(), re.M)
+              if found:
+                  pin("go", found.group(1).removeprefix("go"), "go.mod")
           if os.path.isfile(".python-version"):
               with open(".python-version", encoding="utf-8") as f:
                   lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
