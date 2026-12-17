@@ -100,9 +100,10 @@ jobs:
           if os.path.isfile("go.mod"):
               with open("go.mod", encoding="utf-8") as f:
                   # The `go` line is only a minimum; `toolchain` is the pin.
-                  found = re.search(r"^toolchain[ \t]+(\S+)", f.read(), re.M)
+                  # `toolchain default` names no version, so it pins nothing.
+                  found = re.search(r"^[ \t]*toolchain[ \t]+go(\S+)", f.read(), re.M)
               if found:
-                  pin("go", found.group(1).removeprefix("go"), "go.mod")
+                  pin("go", found.group(1), "go.mod")
           if os.path.isfile(".python-version"):
               with open(".python-version", encoding="utf-8") as f:
                   lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
