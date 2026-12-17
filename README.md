@@ -129,7 +129,8 @@ A repository pins its runtimes in files at its root, each to an exact `x.y.z`:
   inputs override both.
 - `workflow-lint.yml` compares the pins with the `FROM` lines of every
   Dockerfile: the major for Node, `major.minor` for the others. A tag must name
-  that much of the version. The `ghcr.io/chainringlabs/base/*` images have no
+  that much of the version, and `FROM` must name the image itself, not a build
+  argument. The `ghcr.io/chainringlabs/base/*` images have no
   version in their tag, so the check runs the image to ask. A runtime with no
   pin is not checked.
 

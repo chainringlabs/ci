@@ -152,10 +152,21 @@ jobs:
                           continue
                       path = os.path.relpath(os.path.join(folder, name))
                       with open(path, encoding="utf-8") as f:
-                          for n, text in enumerate(f, 1):
-                              found = re.match(r"\s*FROM\s+(?:--\S+\s+)*(\S+)", text, re.I)
-                              if found:
-                                  check(path, n, found.group(1))
+                          original = f.read()
+                      # An instruction may continue over several lines.
+                      text = re.sub(r"\\[ \t]*\n", lambda m: " " * len(m.group()), original)
+                      stages = set()
+                      for found in re.finditer(
+                              r"^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*(\S+)(?:[ \t]+AS[ \t]+(\S+))?",
+                              text, re.I | re.M):
+                          image, stage = found.groups()
+                          line = original.count("\n", 0, found.start()) + 1
+                          if "$" in image:
+                              error(path, f"cannot check {image}: write the image out in FROM", line)
+                          elif image.lower() not in stages:
+                              check(path, line, image)
+                          if stage:
+                              stages.add(stage.lower())
           elif not errors:
               print("No pinned runtimes; nothing to compare.")
           sys.exit(1 if errors else 0)
