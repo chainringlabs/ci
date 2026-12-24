@@ -238,7 +238,7 @@ jobs:
         run: |
           repo_slug="${GITHUB_REPOSITORY##*/}"
           branch_name="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
-          npx -y @socketsecurity/cli@1.23.0 scan create \
+          npx -y @socketsecurity/cli@1.24.0 scan create \
             --org grecolabs \
             --repo "${repo_slug}" \
             --branch "${branch_name}" \
@@ -292,7 +292,7 @@ jobs:
       - name: OSV scan base lockfiles (PR diff mode)
         id: scan-old
         if: ${{ github.event_name == 'pull_request' && steps.base.outputs.has_base == 'true' }}
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         continue-on-error: true
         with:
           scan-args: |-
@@ -303,7 +303,7 @@ jobs:
       - name: OSV scan PR lockfiles (PR diff mode)
         id: scan-new
         if: ${{ github.event_name == 'pull_request' }}
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         continue-on-error: true
         with:
           scan-args: |-
@@ -327,7 +327,7 @@ jobs:
 
       - name: Report vulnerabilities introduced by this PR
         if: ${{ github.event_name == 'pull_request' }}
-        uses: google/osv-scanner-action/osv-reporter-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-reporter-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --output=osv-results.sarif
@@ -339,7 +339,7 @@ jobs:
       # --- OSV, everything else: absolute mode -------------------------------
       - name: OSV scan (absolute)
         if: ${{ github.event_name != 'pull_request' }}
-        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             ${{ steps.detect.outputs.osv_args }}
@@ -347,7 +347,7 @@ jobs:
       # --- Rust --------------------------------------------------------------
       # cargo audit is a second reader of Cargo.lock, on absolute runs only:
       # OSV diff mode already covers pull requests against the same advisories.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: ${{ steps.detect.outputs.cargo_lock != '' && !inputs.cargo-deny && github.event_name != 'pull_request' }}
         with:
           tool: cargo-audit
