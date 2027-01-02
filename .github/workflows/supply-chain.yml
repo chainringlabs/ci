@@ -347,7 +347,7 @@ jobs:
       # --- Rust --------------------------------------------------------------
       # cargo audit is a second reader of Cargo.lock, on absolute runs only:
       # OSV diff mode already covers pull requests against the same advisories.
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         if: ${{ steps.detect.outputs.cargo_lock != '' && !inputs.cargo-deny && github.event_name != 'pull_request' }}
         with:
           tool: cargo-audit
